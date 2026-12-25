@@ -18,16 +18,16 @@ export function App() {
 }
 
 function Session() {
-  const [userId, setUserId] = useState<string | null>()
-  useEffect(() => api.onUser(setUserId), [])
+  const [user, setUser] = useState<api.User | null>()
+  useEffect(() => api.onUser(setUser), [])
   return (
     <Poster>
-      {userId === undefined ? <p className="soft">Loading…</p> : userId ? <SignedIn key={userId} userId={userId} /> : <Login />}
+      {user === undefined ? <p className="soft">Loading…</p> : user ? <SignedIn key={user.id} userId={user.id} suggestedName={user.suggestedName} /> : <Login />}
     </Poster>
   )
 }
 
-function SignedIn({ userId }: { userId: string }) {
+function SignedIn({ userId, suggestedName }: { userId: string; suggestedName: string }) {
   const [account, setAccount] = useState<api.Account | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [skipped, setSkipped] = useState(false)
@@ -48,7 +48,7 @@ function SignedIn({ userId }: { userId: string }) {
       </section>
     )
   if (!account) return <p className="soft">Loading…</p>
-  if (!account.name) return <NameStep userId={userId} refresh={refresh} />
+  if (!account.name) return <NameStep userId={userId} suggestedName={suggestedName} refresh={refresh} />
   if (!account.partner && !skipped) return <LinkStep refresh={refresh} skip={() => setSkipped(true)} />
   // Placeholder until the Today, Goals, Progress and Dashboard screens are built.
   return (

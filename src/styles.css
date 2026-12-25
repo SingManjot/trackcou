@@ -19,6 +19,7 @@ p { margin: 0; }
 button { font: inherit; font-weight: 600; color: inherit; min-height: 50px; border: 0; border-radius: 14px; background: var(--hush); padding: 0 18px; cursor: pointer; }
 button.main { background: var(--ink); color: var(--bg); }
 button.quiet { background: none; color: var(--soft); min-height: 44px; padding: 0 8px; }
+button.google { display: flex; align-items: center; justify-content: center; gap: 12px; background: #fff; color: #1f1f1f; border: 1px solid #747775; }
 button:disabled { opacity: .6; cursor: default; }
 :focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
 

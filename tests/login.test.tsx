@@ -6,22 +6,23 @@ import * as real from '../src/api'
 import { App } from '../src/App'
 
 vi.mock('../src/api', () => ({
-  configured: true, onUser: vi.fn(), sendCode: vi.fn(), verifyCode: vi.fn(), signOut: vi.fn(),
+  configured: true, onUser: vi.fn(), signInWithGoogle: vi.fn(), signOut: vi.fn(),
   getAccount: vi.fn(), saveName: vi.fn(), createInvite: vi.fn(), joinCouple: vi.fn(),
 }))
 const api = vi.mocked(real)
 const user = userEvent.setup()
 const click = (name: RegExp | string) => user.click(screen.getByRole('button', { name }))
 
-let setUser: (id: string | null) => void
+const ME: real.User = { id: 'me', suggestedName: 'Alexander' }
+let setUser: (user: real.User | null) => void
 let account: real.Account
 
 beforeEach(() => {
   vi.resetAllMocks()
-  localStorage.clear()
+  history.replaceState(null, '', '/')
   account = { name: null, partner: null }
   api.onUser.mockImplementation((cb) => { setUser = cb; queueMicrotask(() => cb(null)); return () => {} })
-  api.verifyCode.mockImplementation(async () => setUser('me'))
+  api.signInWithGoogle.mockImplementation(async () => setUser(ME))
   api.signOut.mockImplementation(async () => setUser(null))
   api.getAccount.mockImplementation(async () => account)
   api.saveName.mockImplementation(async (_, name) => { account = { ...account, name } })
@@ -32,20 +33,18 @@ afterEach(cleanup)
 
 const signedIn = async (a: real.Account) => {
   account = a
-  api.onUser.mockImplementation((cb) => { setUser = cb; queueMicrotask(() => cb('me')); return () => {} })
+  api.onUser.mockImplementation((cb) => { setUser = cb; queueMicrotask(() => cb(ME)); return () => {} })
   render(<App />)
 }
 
 describe('logging in', () => {
-  it('goes from email to code to name to linking to done', async () => {
+  it('goes from Google to name to linking to done', async () => {
     render(<App />)
-    await user.type(await screen.findByLabelText('Email'), ' alex@example.com ')
-    await click('Email me a code')
-    expect(api.sendCode).toHaveBeenCalledWith('alex@example.com')
-    await user.type(await screen.findByLabelText('Code'), '123 456')
-    await click('Log in')
-    expect(api.verifyCode).toHaveBeenCalledWith('alex@example.com', '123456')
-    await user.type(await screen.findByLabelText('Name'), ' Alex ')
+    await user.click(await screen.findByRole('button', { name: 'Continue with Google' }))
+    const name = await screen.findByLabelText<HTMLInputElement>('Name')
+    expect(name.value).toBe('Alexander')
+    await user.clear(name)
+    await user.type(name, ' Alex ')
     await click('Continue')
     expect(api.saveName).toHaveBeenCalledWith('me', 'Alex')
     await user.click(await screen.findByRole('button', { name: 'I have a code' }))
@@ -53,32 +52,23 @@ describe('logging in', () => {
     await click('Link up')
     expect(await screen.findByRole('heading', { name: 'You and Mia are linked' })).toBeTruthy()
   })
-  it('explains a wrong code and lets you try again', async () => {
-    api.verifyCode.mockRejectedValueOnce({ code: 'otp_expired' })
-    localStorage.setItem('trackcou-login', JSON.stringify({ email: 'a@example.com', sentAt: Date.now() }))
+  it.each([
+    ['/?error=access_denied', /was cancelled/],
+    ['/#error=access_denied&error_description=x', /was cancelled/],
+    ['/?error=server_error&error_code=unexpected_failure', /Something went wrong/],
+    ['/?code=abc', /didn't finish/],
+  ])('explains a failed return from Google: %s', async (url, message) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    history.replaceState(null, '', url)
     render(<App />)
-    await user.type(await screen.findByLabelText('Code'), '000000')
-    await click('Log in')
-    expect((await screen.findByRole('alert')).textContent).toMatch(/wrong or has expired/)
-    await click('Log in')
-    expect(await screen.findByLabelText('Name')).toBeTruthy()
-    expect(localStorage.getItem('trackcou-login')).toBeNull()
+    expect((await screen.findByRole('alert')).textContent).toMatch(message)
+    expect(location.search + location.hash).toBe('')
   })
-  it('stays on the code step after a reload, until the code is too old', async () => {
-    const at = (age: number) => localStorage.setItem('trackcou-login', JSON.stringify({ email: 'a@example.com', sentAt: Date.now() - age }))
-    at(5 * 60_000)
+  it('explains when Google cannot be reached', async () => {
+    api.signInWithGoogle.mockRejectedValueOnce({ code: 'over_request_rate_limit' })
     render(<App />)
-    expect(await screen.findByLabelText('Code')).toBeTruthy()
-    cleanup()
-    at(61 * 60_000)
-    render(<App />)
-    expect(await screen.findByLabelText('Email')).toBeTruthy()
-  })
-  it('holds back a new code for a minute', async () => {
-    localStorage.setItem('trackcou-login', JSON.stringify({ email: 'a@example.com', sentAt: Date.now() }))
-    render(<App />)
-    expect((await screen.findByRole<HTMLButtonElement>('button', { name: /New code in/ })).disabled).toBe(true)
-    expect(api.sendCode).not.toHaveBeenCalled()
+    await user.click(await screen.findByRole('button', { name: 'Continue with Google' }))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Too many tries/)
   })
 })
 
@@ -113,5 +103,5 @@ it('offers a retry when the account cannot load, and logs out', async () => {
   await signedIn({ name: 'Alex', partner: { name: 'Mia' } })
   await user.click(await screen.findByRole('button', { name: 'Try again' }))
   await user.click(await screen.findByRole('button', { name: 'Log out' }))
-  await waitFor(() => expect(screen.getByLabelText('Email')).toBeTruthy())
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Continue with Google' })).toBeTruthy())
 })
