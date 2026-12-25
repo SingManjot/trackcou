@@ -11,19 +11,24 @@ const db = () => {
   return supabase
 }
 
-/** Calls back with the signed-in person's id, or null, now and on every change. */
-export function onUser(callback: (id: string | null) => void): () => void {
-  const { data } = db().auth.onAuthStateChange((_event, session) => callback(session?.user.id ?? null))
+/** suggestedName is the first name from Google, to save typing. */
+export type User = { id: string; suggestedName: string }
+
+/** Calls back with the signed-in person, or null, now and on every change. */
+export function onUser(callback: (user: User | null) => void): () => void {
+  const { data } = db().auth.onAuthStateChange((_event, session) => {
+    const full: unknown = session?.user.user_metadata.full_name
+    callback(session && { id: session.user.id, suggestedName: typeof full === 'string' ? full.trim().split(/\s+/)[0]!.slice(0, 40) : '' })
+  })
   return () => data.subscription.unsubscribe()
 }
 
-export async function sendCode(email: string) {
-  const { error } = await db().auth.signInWithOtp({ email })
-  if (error) throw error
-}
-
-export async function verifyCode(email: string, token: string) {
-  const { error } = await db().auth.verifyOtp({ email, token, type: 'email' })
+/** Leaves the app for Google's page, which returns here signed in. */
+export async function signInWithGoogle() {
+  const { error } = await db().auth.signInWithOAuth({
+    provider: 'google',
+    options: { redirectTo: location.origin, queryParams: { prompt: 'select_account' } },
+  })
   if (error) throw error
 }
 

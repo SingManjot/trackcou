@@ -4,8 +4,8 @@ import { useAction } from './useAction'
 
 type Refresh = () => Promise<void>
 
-export function NameStep({ userId, refresh }: { userId: string; refresh: Refresh }) {
-  const [name, setName] = useState('')
+export function NameStep({ userId, suggestedName, refresh }: { userId: string; suggestedName: string; refresh: Refresh }) {
+  const [name, setName] = useState(suggestedName)
   const { busy, error, run } = useAction()
   return (
     <form onSubmit={(e) => {
@@ -77,7 +77,7 @@ function InviteCode({ code, refresh, skip }: { code: string; refresh: Refresh; s
     <section>
       <h1>Send this code to your partner</h1>
       <p className="invite">{pretty}</p>
-      <p className="soft">They log in with their own email and enter it. It works once, for 24 hours. This page moves on when they join.</p>
+      <p className="soft">They log in with their own Google account and enter it. It works once, for 24 hours. This page moves on when they join.</p>
       <button className="main" onClick={share}>{copied ? 'Copied' : 'Share the code'}</button>
       <button className="quiet" onClick={skip}>Continue without waiting</button>
     </section>

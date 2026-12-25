@@ -1,12 +1,8 @@
 const MESSAGES: Record<string, string> = {
   // Supabase Auth
-  otp_expired: 'That code is wrong or has expired. Check it, or send a new one.',
-  over_email_send_rate_limit: 'Too many emails sent. Wait a while and try again.',
+  access_denied: 'Google sign-in was cancelled. Try again when you are ready.',
   over_request_rate_limit: 'Too many tries. Wait a few minutes and try again.',
-  email_address_invalid: "That email address doesn't look right.",
-  email_address_not_authorized: "The app can't send email to this address yet.",
-  signup_disabled: "New sign-ups are closed at the moment.",
-  validation_failed: "That doesn't look right. Check it and try again.",
+  signup_disabled: 'New sign-ups are closed at the moment.',
   // Our own database functions
   invalid_code: 'That code is wrong, already used or expired. Ask your partner for a new one.',
   own_code: "That's your own code. Your partner needs to enter it on their phone.",
