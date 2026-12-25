@@ -7,6 +7,8 @@ const MESSAGES: Record<string, string> = {
   invalid_code: 'That code is wrong, already used or expired. Ask your partner for a new one.',
   own_code: "That's your own code. Your partner needs to enter it on their phone.",
   couple_full: 'That couple already has two people.',
+  task_missing: 'That task is no longer there.',
+  cannot_change_repeat: "This task's repeat can't be changed that way. Add a new task instead.",
   already_in_couple: "You're already linked with a partner.",
 }
 

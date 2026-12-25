@@ -8,6 +8,7 @@ import { App } from '../src/App'
 vi.mock('../src/api', () => ({
   configured: true, onUser: vi.fn(), signInWithGoogle: vi.fn(), signOut: vi.fn(),
   getAccount: vi.fn(), saveName: vi.fn(), createInvite: vi.fn(), joinCouple: vi.fn(),
+  loadToday: vi.fn(), onNudge: vi.fn(),
 }))
 const api = vi.mocked(real)
 const user = userEvent.setup()
@@ -20,13 +21,16 @@ let account: real.Account
 beforeEach(() => {
   vi.resetAllMocks()
   history.replaceState(null, '', '/')
+  localStorage.clear()
+  api.loadToday.mockResolvedValue({ tasks: [], done: new Set(), rest: new Set() })
+  api.onNudge.mockReturnValue(() => {})
   account = { name: null, partner: null }
   api.onUser.mockImplementation((cb) => { setUser = cb; queueMicrotask(() => cb(null)); return () => {} })
   api.signInWithGoogle.mockImplementation(async () => setUser(ME))
   api.signOut.mockImplementation(async () => setUser(null))
   api.getAccount.mockImplementation(async () => account)
   api.saveName.mockImplementation(async (_, name) => { account = { ...account, name } })
-  api.joinCouple.mockImplementation(async () => { account = { ...account, partner: { name: 'Mia' } } })
+  api.joinCouple.mockImplementation(async () => { account = { ...account, partner: { id: 'mia', name: 'Mia' } } })
   api.createInvite.mockResolvedValue('ABCD12345678')
 })
 afterEach(cleanup)
@@ -50,7 +54,7 @@ describe('logging in', () => {
     await user.click(await screen.findByRole('button', { name: 'I have a code' }))
     await user.type(screen.getByLabelText('Partner code'), 'abcd-1234-5678')
     await click('Link up')
-    expect(await screen.findByRole('heading', { name: 'You and Mia are linked' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Mia' })).toBeTruthy()
   })
   it.each([
     ['/?error=access_denied', /was cancelled/],
@@ -77,9 +81,9 @@ describe('linking', () => {
     await signedIn({ name: 'Alex', partner: null })
     await user.click(await screen.findByRole('button', { name: 'Invite my partner' }))
     expect(await screen.findByText('ABCD-1234-5678')).toBeTruthy()
-    account = { name: 'Alex', partner: { name: null } }
+    account = { name: 'Alex', partner: { id: 'mia', name: null } }
     document.dispatchEvent(new Event('visibilitychange'))
-    expect(await screen.findByRole('heading', { name: 'You and your partner are linked' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Your partner' })).toBeTruthy()
   })
   it('explains a bad partner code', async () => {
     api.joinCouple.mockRejectedValueOnce({ code: 'P0001', message: 'own_code' })
@@ -92,7 +96,7 @@ describe('linking', () => {
   it('can be skipped and picked up later', async () => {
     await signedIn({ name: 'Alex', partner: null })
     await user.click(await screen.findByRole('button', { name: 'Skip for now' }))
-    await click('Link up with your partner')
+    await user.click(await screen.findByRole('button', { name: 'Link up with your partner' }))
     expect(screen.getByRole('button', { name: 'Invite my partner' })).toBeTruthy()
   })
 })
@@ -100,7 +104,7 @@ describe('linking', () => {
 it('offers a retry when the account cannot load, and logs out', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
   api.getAccount.mockRejectedValueOnce(new Error('down'))
-  await signedIn({ name: 'Alex', partner: { name: 'Mia' } })
+  await signedIn({ name: 'Alex', partner: { id: 'mia', name: 'Mia' } })
   await user.click(await screen.findByRole('button', { name: 'Try again' }))
   await user.click(await screen.findByRole('button', { name: 'Log out' }))
   await waitFor(() => expect(screen.getByRole('button', { name: 'Continue with Google' })).toBeTruthy())

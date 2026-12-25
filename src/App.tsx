@@ -4,7 +4,10 @@ import { explain } from './errors'
 import { Login } from './Login'
 import { LinkStep, NameStep } from './Onboarding'
 import { Poster } from './Poster'
+import { Today } from './Today'
 import { useAction } from './useAction'
+import { useLive } from './useLive'
+import { useToday } from './useToday'
 
 export function App() {
   if (!api.configured)
@@ -20,53 +23,60 @@ export function App() {
 function Session() {
   const [user, setUser] = useState<api.User | null>()
   useEffect(() => api.onUser(setUser), [])
-  return (
-    <Poster>
-      {user === undefined ? <p className="soft">Loading…</p> : user ? <SignedIn key={user.id} userId={user.id} suggestedName={user.suggestedName} /> : <Login />}
-    </Poster>
-  )
+  if (user) return <SignedIn key={user.id} userId={user.id} suggestedName={user.suggestedName} />
+  return <Poster>{user === null ? <Login /> : <p className="soft">Loading…</p>}</Poster>
+}
+
+const SKIP = 'trackcou-skip-link'
+const skippedBefore = (userId: string) => {
+  try {
+    return localStorage.getItem(SKIP) === userId
+  } catch {
+    return false
+  }
 }
 
 function SignedIn({ userId, suggestedName }: { userId: string; suggestedName: string }) {
   const [account, setAccount] = useState<api.Account | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [skipped, setSkipped] = useState(false)
+  const [skipped, setSkipped] = useState(() => skippedBefore(userId))
+  const today = useToday()
+  const { busy, error: signOutError, run } = useAction()
+  const signOut = () => void run(api.signOut)
   const refresh = useCallback(async () => setAccount(await api.getAccount(userId)), [userId])
   const load = useCallback(() => {
     setError(null)
     refresh().catch((e) => setError(explain(e)))
   }, [refresh])
   useEffect(load, [load])
+  // Your partner may have joined, left or changed their name, as well as their tasks.
+  useLive(userId, () => {
+    refresh().catch(() => {}) // Today shows its own error if we are offline
+    void today.reload()
+  })
+  const skip = () => {
+    try {
+      localStorage.setItem(SKIP, userId)
+    } catch {
+      // Then we simply ask again next time.
+    }
+    setSkipped(true)
+  }
 
-  if (error)
-    return (
-      <section>
-        <h1>We couldn't load your account</h1>
-        <p className="error" role="alert">{error}</p>
-        <button className="main" onClick={load}>Try again</button>
-        <SignOut />
-      </section>
-    )
-  if (!account) return <p className="soft">Loading…</p>
-  if (!account.name) return <NameStep userId={userId} suggestedName={suggestedName} refresh={refresh} />
-  if (!account.partner && !skipped) return <LinkStep refresh={refresh} skip={() => setSkipped(true)} />
-  // Placeholder until the Today, Goals, Progress and Dashboard screens are built.
+  if (account?.name && (account.partner || skipped))
+    return <Today userId={userId} account={account} state={today} linkUp={() => setSkipped(false)} signOut={signOut} />
   return (
-    <section>
-      <h1>{account.partner ? `You and ${account.partner.name ?? 'your partner'} are linked` : `Welcome, ${account.name}`}</h1>
-      <p className="soft">Your tasks and goals are coming here next.</p>
-      {!account.partner && <button className="main" onClick={() => setSkipped(false)}>Link up with your partner</button>}
-      <SignOut />
-    </section>
-  )
-}
-
-function SignOut() {
-  const { busy, error, run } = useAction()
-  return (
-    <>
-      {error && <p className="error" role="alert">{error}</p>}
-      <button className="quiet" disabled={busy} onClick={() => run(api.signOut)}>Log out</button>
-    </>
+    <Poster>
+      {account ? (
+        account.name ? <LinkStep refresh={refresh} skip={skip} /> : <NameStep userId={userId} suggestedName={suggestedName} refresh={refresh} />
+      ) : error ? (
+        <section>
+          <h1>We couldn't load your account</h1>
+          <p className="error" role="alert">{signOutError ?? error}</p>
+          <button className="main" onClick={load}>Try again</button>
+          <button className="quiet" disabled={busy} onClick={signOut}>Log out</button>
+        </section>
+      ) : <p className="soft">Loading…</p>}
+    </Poster>
   )
 }
