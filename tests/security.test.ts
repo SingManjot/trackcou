@@ -153,10 +153,17 @@ describe('linking a couple', () => {
     await rows(EVE, 'select join_couple($1)', [` ${code.slice(0, 4)}-${code.slice(4).toLowerCase()} `])
     await expect(rows(MIA, 'select join_couple($1)', [code])).rejects.toThrow(/invalid_code/)
   })
-  it('refuses joining while already in a couple, including your own code', async () => {
+  it('lets someone with an unused invite of their own join a partner instead', async () => {
+    await rows(MIA, 'select leave_couple()')
+    await invite(MIA)
+    await rows(MIA, 'select join_couple($1)', [await invite(ALEX)])
+    expect((await db.query('select * from couples')).rows.length).toBe(1)
+    expect(await count(ALEX, 'profiles')).toBe(2)
+  })
+  it('refuses joining while already in a couple, and refuses your own code', async () => {
     const code = await invite(EVE)
     await expect(rows(ALEX, 'select join_couple($1)', [code])).rejects.toThrow(/already_in_couple/)
-    await expect(rows(EVE, 'select join_couple($1)', [code])).rejects.toThrow(/already_in_couple/)
+    await expect(rows(EVE, 'select join_couple($1)', [code])).rejects.toThrow(/own_code/)
   })
   it('stops sharing when someone leaves, keeps their data and clears an empty couple', async () => {
     await rows(ALEX, 'select leave_couple()')
@@ -174,7 +181,7 @@ describe('sign-up and data checks', () => {
   it('creates a profile even with a missing, blank or very long name', async () => {
     const names = [null, {}, { display_name: '  ' }, { display_name: 'x'.repeat(99) }]
     for (const [i, meta] of names.entries()) await db.query('insert into auth.users values ($1, $2)', [`20000000-0000-4000-8000-00000000000${i}`, meta])
-    expect((await db.query<{ display_name: string }>(`select display_name from profiles where id::text like '2%' order by id`)).rows.map((r) => r.display_name)).toEqual(['Me', 'Me', 'Me', 'x'.repeat(40)])
+    expect((await db.query<{ display_name: string | null }>(`select display_name from profiles where id::text like '2%' order by id`)).rows.map((r) => r.display_name)).toEqual([null, null, null, 'x'.repeat(40)])
   })
   it('deletes all of a person\'s data with their account', async () => {
     await db.query('delete from auth.users where id = $1', [MIA])

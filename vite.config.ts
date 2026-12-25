@@ -3,5 +3,5 @@ import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
   plugins: [react()],
-  test: { include: ['tests/**/*.test.ts'], hookTimeout: 60_000 },
+  test: { include: ['tests/**/*.test.{ts,tsx}'], hookTimeout: 60_000 },
 })

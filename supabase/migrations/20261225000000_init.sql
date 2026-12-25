@@ -9,7 +9,7 @@ create schema if not exists private;
 
 create table public.profiles (
   id uuid primary key references auth.users (id) on delete cascade,
-  display_name text not null check (char_length(btrim(display_name)) between 1 and 40),
+  display_name text check (char_length(btrim(display_name)) between 1 and 40), -- null until chosen
   time_zone text not null default 'UTC' check (char_length(time_zone) between 1 and 64),
   created_at timestamptz not null default now()
 );
@@ -132,7 +132,7 @@ create function private.handle_new_user() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
   insert into public.profiles (id, display_name)
-  values (new.id, coalesce(nullif(btrim(left(btrim(new.raw_user_meta_data ->> 'display_name'), 40)), ''), 'Me'));
+  values (new.id, nullif(btrim(left(btrim(new.raw_user_meta_data ->> 'display_name'), 40)), ''));
   return new;
 end $$;
 
@@ -179,13 +179,16 @@ declare
   v_couple uuid;
 begin
   if auth.uid() is null then raise exception 'not_signed_in'; end if;
-  if private.my_couple_id() is not null then raise exception 'already_in_couple'; end if;
+  if private.my_partner_id() is not null then raise exception 'already_in_couple'; end if;
   -- Deleting the invite claims it, so two people cannot use the same code.
   delete from public.couple_invites i
   where i.code_hash = sha256(convert_to(upper(regexp_replace(code, '[^0-9A-Za-z]', '', 'g')), 'UTF8'))
     and i.expires_at > now()
   returning i.couple_id into v_couple;
   if v_couple is null then raise exception 'invalid_code'; end if;
+  if v_couple = private.my_couple_id() then raise exception 'own_code'; end if;
+  -- Drop an unused invite of your own, so whoever types a code first wins.
+  delete from public.couple_members where user_id = auth.uid();
   insert into public.couple_members (couple_id, slot, user_id)
   select v_couple, s.slot, auth.uid()
   from (values (0::smallint), (1::smallint)) s (slot)
