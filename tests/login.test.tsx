@@ -66,7 +66,8 @@ describe('logging in', () => {
     history.replaceState(null, '', url)
     render(<App />)
     expect((await screen.findByRole('alert')).textContent).toMatch(message)
-    expect(location.search + location.hash).toBe('')
+    // React cleans the address just after the message appears.
+    await waitFor(() => expect(location.search + location.hash).toBe(''))
   })
   it('explains when Google cannot be reached', async () => {
     api.signInWithGoogle.mockRejectedValueOnce({ code: 'over_request_rate_limit' })
