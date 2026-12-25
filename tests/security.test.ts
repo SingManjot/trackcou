@@ -13,6 +13,15 @@ const SUPABASE = `
     $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
   grant usage on schema auth, public to anon, authenticated;
   grant execute on function auth.uid() to anon, authenticated;
+  create schema realtime;
+  create table realtime.messages (id serial, topic text, event text, extension text, private boolean, payload jsonb);
+  alter table realtime.messages enable row level security;
+  create function realtime.topic() returns text language sql stable as $$ select current_setting('realtime.topic', true) $$;
+  create function realtime.send(payload jsonb, event text, topic text, private boolean default true) returns void language sql as
+    $$ insert into realtime.messages (topic, event, extension, private, payload) values (topic, event, 'broadcast', private, payload) $$;
+  grant usage on schema realtime to authenticated;
+  grant select, insert on realtime.messages to authenticated;
+  grant usage on sequence realtime.messages_id_seq to authenticated;
   alter default privileges in schema public grant all on tables to anon, authenticated;
   alter default privileges in schema public grant all on functions to anon, authenticated;
 `
@@ -194,5 +203,83 @@ describe('sign-up and data checks', () => {
     `insert into tasks (title, starts_on) values ('   ', '2026-12-01')`,
   ])('rejects bad values: %s', async (sql) => {
     await expect(rows(MIA, sql)).rejects.toThrow(/check constraint/)
+  })
+})
+
+describe('saving a task', () => {
+  const save = (user: string | null, args: { id?: string; title?: string; priv?: boolean; once?: boolean; days?: number[] | null; day?: string; today?: string }) =>
+    rows(user, 'select save_task($1, $2, $3, $4, $5::smallint[], $6, $7) as id',
+      [args.id ?? null, args.title ?? 'Gym', args.priv ?? false, args.once ?? false, args.days ?? null, args.day ?? '2026-12-26', args.today ?? '2026-12-26'])
+      .then((r) => r[0]!.id as string)
+  const stored = async (task: string) => (await db.query(`
+    select title, is_once, starts_on::text, (select json_agg(json_build_array(effective_from, days) order by effective_from)
+    from task_schedules where task_id = t.id) as plan from tasks t where id = $1`, [task])).rows[0]
+
+  it('adds a one-off on the chosen day, and routines from today', async () => {
+    expect(await stored(await save(ALEX, { title: ' Parcel ', once: true, day: '2026-12-24' }))).toEqual({ title: 'Parcel', is_once: true, starts_on: '2026-12-24', plan: null })
+    expect(await stored(await save(ALEX, { day: '2026-12-24' }))).toMatchObject({ starts_on: '2026-12-26', plan: null })
+    expect(await stored(await save(ALEX, { days: [1, 3] }))).toMatchObject({ plan: [['2026-12-26', [1, 3]]] })
+  })
+  it('keeps past repeat days when they change, and adds nothing when they do not', async () => {
+    const task = await save(ALEX, { days: [1, 3], today: '2026-12-01' })
+    await save(ALEX, { id: task, title: 'Gym!', days: [1, 3] })
+    expect(await stored(task)).toMatchObject({ title: 'Gym!', plan: [['2026-12-01', [1, 3]]] })
+    await save(ALEX, { id: task, days: null })
+    await save(ALEX, { id: task, days: [5] })
+    expect(await stored(task)).toMatchObject({ plan: [['2026-12-01', [1, 3]], ['2026-12-26', [5]]] })
+  })
+  it('only lets a one-off become a routine from today on, and never the reverse', async () => {
+    const fresh = await save(ALEX, { once: true }), past = await save(ALEX, { once: true, day: '2026-12-24' })
+    await save(ALEX, { id: fresh, days: [6] })
+    expect(await stored(fresh)).toMatchObject({ is_once: false, plan: [['2026-12-26', [6]]] })
+    await expect(save(ALEX, { id: past })).rejects.toThrow(/cannot_change_repeat/)
+    await expect(save(ALEX, { id: fresh, once: true })).rejects.toThrow(/cannot_change_repeat/)
+  })
+  it('refuses a partner, a stranger and signed-out visitors', async () => {
+    await expect(save(ALEX, { id: SHARED })).rejects.toThrow(/task_missing/)
+    await expect(save(EVE, { id: SHARED })).rejects.toThrow(/task_missing/)
+    await expect(save(null, {})).rejects.toThrow(/permission denied/)
+  })
+})
+
+describe('live updates', () => {
+  const who: Record<string, string> = { [`user:${ALEX}`]: 'Alex', [`user:${MIA}`]: 'Mia', [`user:${EVE}`]: 'Eve' }
+  const nudged = async (user: string, sql: string) => {
+    await db.exec('delete from realtime.messages')
+    await rows(user, sql)
+    const sent = (await db.query<{ topic: string; private: boolean; payload: object }>('select * from realtime.messages')).rows
+    for (const m of sent) expect([m.private, m.payload]).toEqual([true, {}])
+    return [...new Set(sent.map((m) => who[m.topic]))].sort()
+  }
+  it.each([
+    ['ticking', `insert into completions (task_id, done_on) values ('${SHARED}', '2026-12-09')`],
+    ['unticking', `delete from completions where task_id = '${SHARED}'`],
+    ['renaming', `update tasks set title = 'x' where id = '${SHARED}'`],
+    ['deleting', `delete from tasks where id = '${SHARED}'`],
+    ['making private', `update tasks set is_private = true where id = '${SHARED}'`],
+    ['making shared', `update tasks set is_private = false where id = '${SECRET}'`],
+    ['a rest day', `insert into rest_days (day) values ('2026-12-09')`],
+    ['a new name', `update profiles set display_name = 'M' where id = '${MIA}'`],
+    ['leaving', 'select leave_couple()'],
+  ])('%s reaches both people and nobody else', async (_, sql) => {
+    expect(await nudged(MIA, sql)).toEqual(['Alex', 'Mia'])
+  })
+  it.each([
+    ['ticking', `insert into completions (task_id, done_on) values ('${SECRET}', '2026-12-09')`],
+    ['renaming', `update tasks set title = 'x' where id = '${SECRET}'`],
+    ['changing days of', `update task_schedules set days = '{1}' where task_id = '${SECRET}'`],
+    ['deleting', `delete from tasks where id = '${SECRET}'`],
+    ['adding', `insert into tasks (title, is_private, starts_on) values ('x', true, '2026-12-09')`],
+  ])('%s a private task stays with its owner', async (_, sql) => {
+    expect(await nudged(MIA, sql)).toEqual(['Mia'])
+  })
+  it('lets you listen to your own channel only, and never send', async () => {
+    await nudged(MIA, `update tasks set title = 'x' where id = '${SHARED}'`)
+    const heard = (user: string, topic: string) => as(user, async (tx) => {
+      await tx.query(`select set_config('realtime.topic', $1, true)`, [topic])
+      return (await tx.query('select * from realtime.messages')).rows.length > 0
+    })
+    expect([await heard(ALEX, `user:${ALEX}`), await heard(ALEX, `user:${MIA}`), await heard(EVE, `user:${ALEX}`)]).toEqual([true, false, false])
+    await expect(rows(ALEX, `insert into realtime.messages (topic, extension) values ('user:${MIA}', 'broadcast')`)).rejects.toThrow(/row-level security/)
   })
 })

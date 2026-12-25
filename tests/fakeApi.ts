@@ -1,0 +1,58 @@
+import type * as real from '../src/api'
+import { addDays, today, type Task, type TodayData } from '../src/tasks'
+
+/** An in-memory stand-in for src/api.ts, holding one linked couple. */
+export const ME = 'me'
+export const MIA = 'mia'
+
+export function createFakeApi() {
+  let next = 0
+  let nudge = () => {}
+  let connected: (live: boolean) => void = () => {}
+  const store: TodayData = { tasks: [], done: new Set(), rest: new Set() }
+  const state = {
+    store,
+    account: { name: 'Alex', partner: { id: MIA, name: 'Mia' } } as real.Account,
+    /** What the next write should fail with. */
+    failNext: null as unknown,
+    nudge: () => nudge(),
+    connect: (live: boolean) => connected(live),
+    add(ownerId: string, title: string, more: Partial<Task> = {}) {
+      const task: Task = { id: `t${++next}`, ownerId, title, isPrivate: false, isOnce: false, startsOn: addDays(today(), -30), endsOn: null, schedules: [], ...more }
+      store.tasks = [...store.tasks, task]
+      return task
+    },
+  }
+  const write = async (apply: () => void) => {
+    await Promise.resolve()
+    const error = state.failNext
+    state.failNext = null
+    if (error) throw error
+    apply()
+  }
+  const put = (set: Set<string>, key: string, on: boolean) => (on ? set.add(key) : set.delete(key))
+  const api: typeof real = {
+    configured: true,
+    onUser: (cb) => { queueMicrotask(() => cb({ id: ME, suggestedName: 'Alex' })); return () => {} },
+    signInWithGoogle: async () => {}, signOut: async () => {}, saveName: async () => {},
+    createInvite: async () => 'ABCD12345678', joinCouple: async () => {},
+    getAccount: async () => state.account,
+    loadToday: async () => ({ tasks: [...store.tasks], done: new Set(store.done), rest: new Set(store.rest) }),
+    saveTask: async (d) => {
+      const old = store.tasks.find((t) => t.id === d.id)
+      await write(() => {
+        const task = old ?? state.add(ME, d.title, { startsOn: d.isOnce ? d.day : d.today })
+        store.tasks = store.tasks.map((t) => t.id !== task.id ? t : {
+          ...t, title: d.title, isPrivate: d.isPrivate, isOnce: d.isOnce,
+          schedules: d.isOnce ? [] : [...t.schedules, { from: d.today, days: d.days }],
+        })
+      })
+      return d.id ?? `t${next}`
+    },
+    removeTask: (task) => write(() => { store.tasks = store.tasks.filter((t) => t.id !== task.id) }),
+    setDone: (id, day, on) => write(() => { put(store.done, `${id} ${day}`, on) }),
+    setRest: (id, day, on) => write(() => { put(store.rest, `${id} ${day}`, on) }),
+    onNudge: (_id, changed, isLive) => { nudge = changed; connected = isLive; return () => {} },
+  }
+  return { api, state }
+}
