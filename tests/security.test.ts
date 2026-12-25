@@ -1,0 +1,191 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { PGlite, type Transaction } from '@electric-sql/pglite'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+
+// Runs the real migrations on an in-process Postgres, with stand-ins for the
+// parts Supabase provides: its roles, auth.users, auth.uid() and the broad
+// default grants that the migration has to take away.
+const SUPABASE = `
+  create role anon nologin; create role authenticated nologin;
+  create schema auth;
+  create table auth.users (id uuid primary key, raw_user_meta_data jsonb);
+  create function auth.uid() returns uuid language sql stable as
+    $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
+  grant usage on schema auth, public to anon, authenticated;
+  grant execute on function auth.uid() to anon, authenticated;
+  alter default privileges in schema public grant all on tables to anon, authenticated;
+  alter default privileges in schema public grant all on functions to anon, authenticated;
+`
+const ALEX = '00000000-0000-4000-8000-00000000000a'
+const MIA = '00000000-0000-4000-8000-00000000000b'
+const EVE = '00000000-0000-4000-8000-00000000000e' // a stranger
+const id = (n: number) => `10000000-0000-4000-8000-00000000000${n}`
+const SHARED = id(1), SECRET = id(2), GOAL = id(3), SECRET_GOAL = id(4), STEP = id(5), SECRET_STEP = id(6)
+
+let db: PGlite
+
+/** Runs queries as a signed-in person, or signed out with null. */
+const as = <T>(user: string | null, run: (tx: Transaction) => Promise<T>) =>
+  db.transaction(async (tx) => {
+    await tx.query(`select set_config('request.jwt.claim.sub', $1, true)`, [user ?? ''])
+    await tx.exec(`set local role ${user ? 'authenticated' : 'anon'}`)
+    return run(tx)
+  })
+const rows = (user: string | null, sql: string, args: unknown[] = []) =>
+  as(user, async (tx) => (await tx.query<Record<string, unknown>>(sql, args)).rows)
+const changed = (user: string, sql: string, args: unknown[] = []) =>
+  as(user, async (tx) => (await tx.query(sql, args)).affectedRows)
+const invite = async (user: string) => (await rows(user, 'select create_invite() as code'))[0]!.code as string
+
+beforeAll(async () => {
+  db = new PGlite()
+  await db.exec(SUPABASE)
+  for (const f of readdirSync('supabase/migrations').sort())
+    await db.exec(readFileSync(`supabase/migrations/${f}`, 'utf8'))
+})
+
+beforeEach(async () => {
+  await db.exec('delete from auth.users')
+  for (const [user, name] of [[ALEX, 'Alex'], [MIA, 'Mia'], [EVE, 'Eve']])
+    await db.query('insert into auth.users values ($1, $2)', [user, { display_name: name }])
+  await rows(MIA, 'select join_couple($1)', [await invite(ALEX)])
+  await as(MIA, async (tx) => {
+    await tx.exec(`
+      insert into tasks (id, title, is_private, starts_on) values
+        ('${SHARED}', 'Stretch', false, '2026-12-01'), ('${SECRET}', 'Plan surprise', true, '2026-12-01');
+      insert into task_schedules values ('${SHARED}', '2026-12-01', '{1,3}'), ('${SECRET}', '2026-12-01', null);
+      insert into completions (task_id, done_on) values ('${SHARED}', '2026-12-02'), ('${SECRET}', '2026-12-02');
+      insert into goals (id, title, period, kind, is_private) values
+        ('${GOAL}', 'Pottery', 'long', 'steps', false), ('${SECRET_GOAL}', 'Ring', 'long', 'steps', true);
+      insert into goal_steps (id, goal_id, title) values ('${STEP}', '${GOAL}', 'One'), ('${SECRET_STEP}', '${SECRET_GOAL}', 'Two');
+      insert into goal_progress values ('${GOAL}', 'all', 1), ('${SECRET_GOAL}', 'all', 1);
+      insert into goal_step_completions values ('${STEP}', 'all'), ('${SECRET_STEP}', 'all');
+      insert into rest_days (day) values ('2026-12-03');`)
+  })
+})
+
+const DATA = ['tasks', 'task_schedules', 'completions', 'goals', 'goal_steps', 'goal_progress', 'goal_step_completions']
+const count = async (user: string, table: string) => (await rows(user, `select * from ${table}`)).length
+
+describe('reading', () => {
+  it.each(DATA)('%s: owner sees both rows, partner only the shared one, a stranger nothing', async (table) => {
+    expect([await count(MIA, table), await count(ALEX, table), await count(EVE, table)]).toEqual([2, 1, 0])
+  })
+  it('shares profiles and rest days inside the couple only', async () => {
+    expect((await rows(ALEX, 'select display_name from profiles order by 1')).map((r) => r.display_name)).toEqual(['Alex', 'Mia'])
+    expect(await count(EVE, 'profiles')).toBe(1)
+    expect([await count(ALEX, 'rest_days'), await count(EVE, 'rest_days')]).toEqual([1, 0])
+    expect([await count(EVE, 'couples'), await count(EVE, 'couple_members')]).toEqual([0, 0])
+  })
+  it('hides a task and its history as soon as it is made private', async () => {
+    await changed(MIA, 'update tasks set is_private = true')
+    expect([await count(ALEX, 'tasks'), await count(ALEX, 'completions')]).toEqual([0, 0])
+  })
+  it('gives signed-out visitors nothing', async () => {
+    const all = await db.query<{ tablename: string }>(`select tablename from pg_tables where schemaname = 'public'`)
+    expect(all.rows.length).toBe(12)
+    for (const t of all.rows) await expect(rows(null, `select * from ${t.tablename}`)).rejects.toThrow(/permission denied/)
+    await expect(rows(null, 'select create_invite()')).rejects.toThrow(/permission denied/)
+  })
+  it('has row level security on every table', async () => {
+    const off = await db.query(`select relname from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' and not relrowsecurity`)
+    expect(off.rows).toEqual([])
+  })
+})
+
+describe('changing a partner\'s data', () => {
+  it.each([
+    ['rename a task', `update tasks set title = 'x'`],
+    ['delete a task', 'delete from tasks'],
+    ['untick a task', 'delete from completions'],
+    ['change repeat days', 'update task_schedules set days = null'],
+    ['delete repeat days', 'delete from task_schedules'],
+    ['rename a goal', `update goals set title = 'x'`],
+    ['delete a goal', 'delete from goals'],
+    ['change a step', `update goal_steps set title = 'x'`],
+    ['delete a step', 'delete from goal_steps'],
+    ['change a count', 'update goal_progress set count = 0'],
+    ['untick a step', 'delete from goal_step_completions'],
+    ['cancel a rest day', 'delete from rest_days'],
+    ['rename the partner', `update profiles set display_name = 'x' where id = '${MIA}'`],
+  ])('cannot %s, though the owner can', async (_, sql) => {
+    expect(await changed(ALEX, sql)).toBe(0)
+    expect(await changed(MIA, sql)).toBeGreaterThan(0)
+  })
+  it.each([
+    ['tick a task', `insert into completions (task_id, done_on) values ('${SHARED}', '2026-12-09')`],
+    ['tick a private task', `insert into completions (task_id, done_on) values ('${SECRET}', '2026-12-09')`],
+    ['add repeat days', `insert into task_schedules values ('${SHARED}', '2026-12-09', null)`],
+    ['add a step', `insert into goal_steps (goal_id, title) values ('${GOAL}', 'x')`],
+    ['add a count', `insert into goal_progress values ('${GOAL}', '2026-12', 5)`],
+    ['tick a step', `insert into goal_step_completions values ('${STEP}', '2026-12')`],
+    ['add a rest day', `insert into rest_days values ('${MIA}', '2026-12-09')`],
+  ])('cannot %s, though the owner can', async (_, sql) => {
+    await expect(rows(ALEX, sql)).rejects.toThrow(/row-level security/)
+    expect(await changed(MIA, sql)).toBe(1)
+  })
+  it('cannot add a task in their name or hand one over', async () => {
+    await expect(rows(ALEX, `insert into tasks (owner_id, title, starts_on) values ('${MIA}', 'x', '2026-12-01')`)).rejects.toThrow(/permission denied/)
+    await expect(rows(MIA, `update tasks set owner_id = '${ALEX}'`)).rejects.toThrow(/permission denied/)
+  })
+  it('cannot move an own tick onto a partner\'s step list', async () => {
+    await rows(ALEX, `insert into goals (id, title, period, kind) values ('${id(7)}', 'Mine', 'long', 'steps')`)
+    await rows(ALEX, `insert into goal_steps (id, goal_id, title) values ('${id(8)}', '${id(7)}', 'x')`)
+    await expect(rows(ALEX, `update goal_steps set goal_id = '${GOAL}' where id = '${id(8)}'`)).rejects.toThrow(/row-level security/)
+  })
+})
+
+describe('linking a couple', () => {
+  it('stores no readable code and keeps invites closed to the app', async () => {
+    await expect(rows(ALEX, 'select * from couple_invites')).rejects.toThrow(/permission denied/)
+  })
+  it('refuses a third person', async () => {
+    await expect(rows(ALEX, 'select create_invite()')).rejects.toThrow(/couple_full/)
+    await expect(rows(EVE, `insert into couple_members select couple_id, 1, '${EVE}' from couple_members`)).rejects.toThrow(/permission denied/)
+  })
+  it('accepts a code once, typed loosely, and not after it expires', async () => {
+    await rows(MIA, 'select leave_couple()')
+    const expired = await invite(ALEX)
+    await db.exec(`update couple_invites set expires_at = now() - interval '1 minute'`)
+    await expect(rows(EVE, 'select join_couple($1)', [expired])).rejects.toThrow(/invalid_code/)
+    const old = await invite(ALEX), code = await invite(ALEX)
+    await expect(rows(EVE, 'select join_couple($1)', [old])).rejects.toThrow(/invalid_code/)
+    await rows(EVE, 'select join_couple($1)', [` ${code.slice(0, 4)}-${code.slice(4).toLowerCase()} `])
+    await expect(rows(MIA, 'select join_couple($1)', [code])).rejects.toThrow(/invalid_code/)
+  })
+  it('refuses joining while already in a couple, including your own code', async () => {
+    const code = await invite(EVE)
+    await expect(rows(ALEX, 'select join_couple($1)', [code])).rejects.toThrow(/already_in_couple/)
+    await expect(rows(EVE, 'select join_couple($1)', [code])).rejects.toThrow(/already_in_couple/)
+  })
+  it('stops sharing when someone leaves, keeps their data and clears an empty couple', async () => {
+    await rows(ALEX, 'select leave_couple()')
+    expect([await count(ALEX, 'tasks'), await count(MIA, 'tasks'), await count(MIA, 'profiles')]).toEqual([0, 2, 1])
+    await rows(MIA, 'select leave_couple()')
+    expect((await db.query('select * from couples')).rows).toEqual([])
+  })
+  it('lets either partner set the reward, and nobody else', async () => {
+    expect(await changed(ALEX, `update couples set reward = 'Sushi'`)).toBe(1)
+    expect(await changed(EVE, `update couples set reward = 'x'`)).toBe(0)
+  })
+})
+
+describe('sign-up and data checks', () => {
+  it('creates a profile even with a missing, blank or very long name', async () => {
+    const names = [null, {}, { display_name: '  ' }, { display_name: 'x'.repeat(99) }]
+    for (const [i, meta] of names.entries()) await db.query('insert into auth.users values ($1, $2)', [`20000000-0000-4000-8000-00000000000${i}`, meta])
+    expect((await db.query<{ display_name: string }>(`select display_name from profiles where id::text like '2%' order by id`)).rows.map((r) => r.display_name)).toEqual(['Me', 'Me', 'Me', 'x'.repeat(40)])
+  })
+  it('deletes all of a person\'s data with their account', async () => {
+    await db.query('delete from auth.users where id = $1', [MIA])
+    for (const t of DATA) expect((await db.query(`select * from ${t}`)).rows).toEqual([])
+  })
+  it.each([
+    `insert into task_schedules values ('${SHARED}', '2026-12-09', '{7}')`,
+    `insert into task_schedules values ('${SHARED}', '2026-12-09', '{}')`,
+    `insert into goal_progress values ('${GOAL}', '2026-13', 1)`,
+    `insert into tasks (title, starts_on) values ('   ', '2026-12-01')`,
+  ])('rejects bad values: %s', async (sql) => {
+    await expect(rows(MIA, sql)).rejects.toThrow(/check constraint/)
+  })
+})
