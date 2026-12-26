@@ -69,11 +69,23 @@ export async function joinCouple(code: string) {
 
 // ----------------------------------------------------------------- today
 
+const TASK = 'id, owner_id, title, is_private, is_once, starts_on, ends_on, task_schedules(effective_from, days)'
+type TaskRow = {
+  id: string; owner_id: string; title: string; is_private: boolean; is_once: boolean; starts_on: string; ends_on: string | null
+  task_schedules: { effective_from: string; days: number[] | null }[]
+}
+const toTask = (t: TaskRow): Task => ({
+  id: t.id, ownerId: t.owner_id, title: t.title, isPrivate: t.is_private, isOnce: t.is_once, startsOn: t.starts_on, endsOn: t.ends_on,
+  schedules: t.task_schedules
+    .map((s) => ({ from: s.effective_from, days: s.days }))
+    .sort((a, b) => a.from.localeCompare(b.from)),
+})
+
 /** Your tasks and your partner's shared ones, with ticks and rest days since a date. */
 export async function loadToday(since: string): Promise<TodayData> {
   const [tasks, ticks, rests] = await Promise.all([
     db().from('tasks')
-      .select('id, owner_id, title, is_private, is_once, starts_on, ends_on, task_schedules(effective_from, days)')
+      .select(TASK)
       .or(`ends_on.is.null,ends_on.gt.${since}`)
       .or(`is_once.eq.false,starts_on.gte.${since}`)
       .order('created_at'),
@@ -83,12 +95,7 @@ export async function loadToday(since: string): Promise<TodayData> {
   const error = tasks.error ?? ticks.error ?? rests.error
   if (error) throw error
   return {
-    tasks: tasks.data!.map((t) => ({
-      id: t.id, ownerId: t.owner_id, title: t.title, isPrivate: t.is_private, isOnce: t.is_once, startsOn: t.starts_on, endsOn: t.ends_on,
-      schedules: t.task_schedules
-        .map((s: { effective_from: string; days: number[] | null }) => ({ from: s.effective_from, days: s.days }))
-        .sort((a: { from: string }, b: { from: string }) => a.from.localeCompare(b.from)),
-    })),
+    tasks: tasks.data!.map(toTask),
     done: new Set(ticks.data!.map((c) => `${c.task_id} ${c.done_on}`)),
     rest: new Set(rests.data!.map((r) => `${r.user_id} ${r.day}`)),
   }
@@ -200,4 +207,35 @@ export async function setStepDone(stepId: string, period: string, done: boolean)
     ? table.upsert({ step_id: stepId, period_key: period }, { onConflict: 'step_id,period_key', ignoreDuplicates: true })
     : table.delete().eq('step_id', stepId).eq('period_key', period))
   if (error) throw error
+}
+
+// -------------------------------------------------------------- progress
+
+const PAGE = 1000 // the most rows Supabase returns at once
+
+/** Reads every page of a query. It must have a fixed order. */
+export async function allRows<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>): Promise<T[]> {
+  const rows: T[] = []
+  for (;;) {
+    const { data, error } = await page(rows.length, rows.length + PAGE - 1)
+    if (error) throw error
+    rows.push(...data!)
+    if (data!.length < PAGE) return rows
+  }
+}
+
+/** Your current routines with every tick and rest day so far. */
+export async function loadHistory(userId: string): Promise<TodayData> {
+  const [tasks, ticks, rests] = await Promise.all([
+    allRows<TaskRow>((a, b) => db().from('tasks').select(TASK)
+      .eq('owner_id', userId).eq('is_once', false).is('ends_on', null).order('created_at').order('id').range(a, b)),
+    allRows<{ task_id: string; done_on: string }>((a, b) => db().from('completions').select('task_id, done_on, tasks!inner(id)')
+      .eq('tasks.owner_id', userId).eq('tasks.is_once', false).is('tasks.ends_on', null).order('done_on').order('task_id').range(a, b)),
+    allRows<{ day: string }>((a, b) => db().from('rest_days').select('day').eq('user_id', userId).order('day').range(a, b)),
+  ])
+  return {
+    tasks: tasks.map(toTask),
+    done: new Set(ticks.map((c) => `${c.task_id} ${c.done_on}`)),
+    rest: new Set(rests.map((r) => `${userId} ${r.day}`)),
+  }
 }

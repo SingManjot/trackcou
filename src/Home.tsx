@@ -1,6 +1,7 @@
 import { useCallback, useState, useSyncExternalStore } from 'react'
 import type { Account } from './api'
 import { Goals } from './GoalsScreen'
+import { Progress } from './ProgressScreen'
 import { Today } from './Today'
 import { useCurrentDay } from './useCurrentDay'
 import type { useGoals } from './useGoals'
@@ -9,7 +10,7 @@ import type { useToday } from './useToday'
 /** What every screen is told: the date, and whose things to show. */
 export type ScreenProps = { now: string; person: string; mine: boolean; partnerName: string | null }
 
-const TABS = [['today', 'Today'], ['goals', 'Goals']] as const
+const TABS = [['today', 'Today'], ['goals', 'Goals'], ['progress', 'Progress']] as const
 const watchAddress = (cb: () => void) => {
   addEventListener('hashchange', cb)
   return () => removeEventListener('hashchange', cb)
@@ -32,13 +33,14 @@ export function Home({ userId, account, today, goals, linkUp, signOut }: {
   const now = useCurrentDay(useCallback(() => { void reloadToday(); void reloadGoals() }, [reloadToday, reloadGoals]))
 
   const { partner } = account
-  const mine = viewing === 'me' || !partner
+  const own = tab === 'progress' // only ever about you
+  const mine = own || viewing === 'me' || !partner
   const partnerName = partner ? partner.name ?? 'Your partner' : null
   const screen: ScreenProps = { now, mine, partnerName, person: mine ? userId : partner.id }
   return (
     <div className={`home ${mine ? 'p0' : 'p1'}`}>
       <header className="wide top">
-        {partner ? (
+        {partner && !own ? (
           <div className="who" role="group" aria-label="Whose list">
             <button className="p0" aria-pressed={mine} onClick={() => setViewing('me')}>{account.name}</button>
             <button className="p1" aria-pressed={!mine} onClick={() => setViewing('partner')}>{partnerName}</button>
@@ -49,8 +51,8 @@ export function Home({ userId, account, today, goals, linkUp, signOut }: {
         </nav>
         <button className="quiet" onClick={signOut}>Log out</button>
       </header>
-      {tab === 'goals'
-        ? <Goals {...screen} state={goals} />
+      {tab === 'progress' ? <Progress userId={userId} now={now} changed={today.data} />
+        : tab === 'goals' ? <Goals {...screen} state={goals} />
         : <Today {...screen} userId={userId} partnerId={partner?.id ?? null} state={today} linkUp={linkUp} seePartner={() => setViewing('partner')} />}
     </div>
   )
