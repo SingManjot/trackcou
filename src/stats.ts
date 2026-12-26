@@ -24,7 +24,7 @@ export function rate(h: History, tasks: Task[], days: string[], now: string): nu
 }
 
 export const daysFrom = (start: string, count: number) => Array.from({ length: count }, (_, i) => addDays(start, i))
-const mondayOf = (day: string) => addDays(day, -((toDate(day).getDay() + 6) % 7))
+export const mondayOf = (day: string) => addDays(day, -((toDate(day).getDay() + 6) % 7))
 /** Whole weeks, Monday first, ending with this one. */
 export const weekGrid = (now: string, weeks: number) => daysFrom(addDays(mondayOf(now), -7 * (weeks - 1)), 7 * weeks)
 

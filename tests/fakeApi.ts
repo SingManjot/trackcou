@@ -15,6 +15,7 @@ export function createFakeApi() {
   const state = {
     store,
     goals,
+    couple: { id: 'c', reward: 'Date night' },
     account: { name: 'Alex', partner: { id: MIA, name: 'Mia' } } as real.Account,
     /** What the next write should fail with. */
     failNext: null as unknown,
@@ -50,6 +51,8 @@ export function createFakeApi() {
     getAccount: async () => state.account,
     loadToday: async () => ({ tasks: [...store.tasks], done: new Set(store.done), rest: new Set(store.rest) }),
     allRows: async () => [],
+    getCouple: async () => ({ ...state.couple }),
+    saveReward: (_id, reward) => write(() => { state.couple.reward = reward }),
     loadHistory: async (userId) => ({
       tasks: store.tasks.filter((t) => t.ownerId === userId && !t.isOnce && !t.endsOn), done: new Set(store.done), rest: new Set(store.rest),
     }),
