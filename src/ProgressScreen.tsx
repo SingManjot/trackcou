@@ -1,19 +1,16 @@
-import { useCallback, useState } from 'react'
-import * as api from './api'
+import { useState } from 'react'
 import { LoadProblem } from './Home'
 import { monthDays, monthly, monthStart, outcome, rate, runs, strongestDay, weekGrid, type History } from './stats'
 import { DAY_NAMES, format, repeatLabel, type Task } from './tasks'
-import { useSynced } from './useSynced'
+import type { useHistory } from './useHistory'
 
 const WEEKS = 12
 const show = (percent: number | null) => (percent === null ? '–' : `${percent}%`)
 const monthName = (day: string) => format(day, { month: 'long' })
 const shortMonth = (day: string) => format(day, { month: 'short' })
 
-/** Your own routines over time. changed is any value that is new whenever your data may have changed. */
-export function Progress({ userId, now, changed }: { userId: string; now: string; changed: unknown }) {
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- a new function makes useSynced load again
-  const state = useSynced(useCallback(() => api.loadHistory(userId), [userId, changed]))
+/** Your own routines over time. */
+export function Progress({ now, state }: { now: string; state: ReturnType<typeof useHistory> }) {
   const [picked, setPicked] = useState('all') // or the id of a routine
   const { data } = state
   const routines = data?.tasks ?? []

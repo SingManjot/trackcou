@@ -1,36 +1,21 @@
-import { useCallback, useState } from 'react'
-import * as api from './api'
+import { useState } from 'react'
 import { FormDialog } from './FormDialog'
 import { progress, type GoalsData, type Period } from './goals'
 import { LoadProblem } from './Home'
-import { DAY_GOAL, daysOf, hit, pastWeeks, score, streak, WEEK_GOAL, wins, type Week } from './race'
+import { DAY_GOAL, daysOf, hit, pastWeeks, score, WEEK_GOAL, wins, type Week } from './race'
 import { mondayOf } from './stats'
 import { addDays, format, toDate, type TodayData } from './tasks'
 import { Tug } from './Tug'
-import { useSynced } from './useSynced'
+import type { useDashboard } from './useDashboard'
 
 type Pair = [string, string]
 const show = (percent: number | null) => (percent === null ? '–' : `${percent}%`)
 const dayMonth = (day: string) => format(day, { day: 'numeric', month: 'long' })
 
-/** Reads far enough back for the past weeks, and further only while the streak is still going. */
-async function load(people: Pair, now: string) {
-  const couple = api.getCouple()
-  couple.catch(() => {}) // reported below, unless the tasks fail first
-  for (let weeks = 12; ; weeks *= 2) {
-    const since = addDays(mondayOf(now), -7 * weeks)
-    const data = await api.loadToday(since)
-    const { days, longer } = streak(data, people, now, since)
-    if (!longer) return { data, days, couple: await couple }
-  }
-}
-
-/** The two of you side by side. You are always blue and on the left. changed is new whenever data may have changed. */
-export function Dashboard({ userId, partnerId, names, now, goals, changed }: {
-  userId: string; partnerId: string; names: Pair; now: string; goals: GoalsData | null; changed: unknown
+/** The two of you side by side. You are always blue and on the left. */
+export function Dashboard({ userId, partnerId, names, now, goals, state }: {
+  userId: string; partnerId: string; names: Pair; now: string; goals: GoalsData | null; state: ReturnType<typeof useDashboard>
 }) {
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- a new function makes useSynced load again
-  const state = useSynced(useCallback(() => load([userId, partnerId], now), [userId, partnerId, now, changed]))
   const [editing, setEditing] = useState(false)
   const people: Pair = [userId, partnerId]
   if (!state.data) return <main className="wide"><LoadProblem state={state} />{!state.error && <p className="soft">Loading…</p>}</main>
@@ -69,7 +54,7 @@ export function Dashboard({ userId, partnerId, names, now, goals, changed }: {
       {editing && (
         <RewardForm reward={couple.reward} close={() => setEditing(false)} save={(reward) => {
           setEditing(false)
-          state.change((d) => ({ ...d, couple: { ...d.couple, reward } }), () => api.saveReward(couple.id, reward))
+          state.setReward(couple.id, reward)
         }} />
       )}
     </>
