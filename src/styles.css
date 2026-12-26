@@ -125,3 +125,32 @@ li.goal { display: grid; gap: 8px; padding: 14px 0 16px; }
 .step-list > div { display: flex; gap: 4px; }
 .step-list input { flex: 1; min-width: 0; }
 .step-list > button { justify-self: start; }
+
+.field select {
+  display: block; width: 100%; max-width: 560px; min-height: 50px; margin: 18px 0 20px; padding: 10px 46px 10px 16px;
+  border: 0; border-radius: 14px; appearance: none; color-scheme: light; font: inherit; font-weight: 600; text-overflow: ellipsis; cursor: pointer;
+  color: #191a2b; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23191a2b' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 7l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 16px center / 18px;
+}
+.heat { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 1fr); grid-auto-columns: minmax(0, 1fr); gap: 5px; max-width: 560px; }
+.heat i { aspect-ratio: 1; border-radius: 28%; }
+.heat .missed { border: 1.5px solid color-mix(in srgb, currentColor 65%, transparent); }
+.heat .waiting { border: 1.5px dashed currentColor; }
+.heat .done { background: currentColor; }
+.heat .off { background: radial-gradient(color-mix(in srgb, currentColor 40%, transparent) 16%, transparent 19%); }
+.heat-months { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 5px; max-width: 560px; margin-top: 6px; font-size: 14px; }
+.heat-months span { white-space: nowrap; }
+.hint { margin-top: 10px; font-size: 14px; }
+.home main > section:has(.months) { gap: 14px; }
+.months { display: flex; gap: 10px; max-width: 560px; }
+.months li { flex: 1; max-width: 90px; display: grid; grid-template-rows: auto 140px auto; justify-items: center; gap: 6px; border: 0; }
+.months i { align-self: end; width: min(56px, 100%); min-height: 2px; border-radius: 6px 6px 0 0; background: color-mix(in srgb, var(--c) 35%, var(--bg)); }
+.months b { font-weight: 500; color: var(--soft); font-variant-numeric: tabular-nums; }
+.months .now i { background: var(--c); }
+.months .now :is(b, span) { font-weight: 700; color: var(--ink); }
+.stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 0; }
+.stats > div { display: flex; flex-direction: column-reverse; justify-content: flex-end; }
+.stats dt { font-weight: 600; line-height: 1.3; }
+.stats dd { margin: 0; font: 800 clamp(38px, 10vw, 60px)/1.1 Gabarito, Figtree, system-ui, sans-serif; }
+.compare button { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 46px 20px 46px; gap: 8px; align-items: center; min-height: 56px; padding: 8px 0; border-radius: 8px; background: none; text-align: left; font-weight: 500; overflow-wrap: anywhere; }
+.compare :is(b, .soft) { text-align: right; font-variant-numeric: tabular-nums; }
+.compare svg { width: 20px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }

@@ -49,6 +49,10 @@ export function createFakeApi() {
     createInvite: async () => 'ABCD12345678', joinCouple: async () => {},
     getAccount: async () => state.account,
     loadToday: async () => ({ tasks: [...store.tasks], done: new Set(store.done), rest: new Set(store.rest) }),
+    allRows: async () => [],
+    loadHistory: async (userId) => ({
+      tasks: store.tasks.filter((t) => t.ownerId === userId && !t.isOnce && !t.endsOn), done: new Set(store.done), rest: new Set(store.rest),
+    }),
     saveTask: async (d) => {
       const old = store.tasks.find((t) => t.id === d.id)
       await write(() => {
