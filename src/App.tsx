@@ -4,9 +4,10 @@ import { explain } from './errors'
 import { Login } from './Login'
 import { LinkStep, NameStep } from './Onboarding'
 import { Poster } from './Poster'
-import { Today } from './Today'
+import { Home } from './Home'
 import { useAction } from './useAction'
 import { useLive } from './useLive'
+import { useGoals } from './useGoals'
 import { useToday } from './useToday'
 
 export function App() {
@@ -41,6 +42,7 @@ function SignedIn({ userId, suggestedName }: { userId: string; suggestedName: st
   const [error, setError] = useState<string | null>(null)
   const [skipped, setSkipped] = useState(() => skippedBefore(userId))
   const today = useToday()
+  const goals = useGoals()
   const { busy, error: signOutError, run } = useAction()
   const signOut = () => void run(api.signOut)
   const refresh = useCallback(async () => setAccount(await api.getAccount(userId)), [userId])
@@ -49,10 +51,11 @@ function SignedIn({ userId, suggestedName }: { userId: string; suggestedName: st
     refresh().catch((e) => setError(explain(e)))
   }, [refresh])
   useEffect(load, [load])
-  // Your partner may have joined, left or changed their name, as well as their tasks.
+  // Your partner may have joined, left or changed their name, as well as their tasks or goals.
   useLive(userId, () => {
     refresh().catch(() => {}) // Today shows its own error if we are offline
     void today.reload()
+    void goals.reload()
   })
   const skip = () => {
     try {
@@ -64,7 +67,7 @@ function SignedIn({ userId, suggestedName }: { userId: string; suggestedName: st
   }
 
   if (account?.name && (account.partner || skipped))
-    return <Today userId={userId} account={account} state={today} linkUp={() => setSkipped(false)} signOut={signOut} />
+    return <Home userId={userId} account={account} today={today} goals={goals} linkUp={() => setSkipped(false)} signOut={signOut} />
   return (
     <Poster>
       {account ? (

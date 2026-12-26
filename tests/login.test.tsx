@@ -8,7 +8,7 @@ import { App } from '../src/App'
 vi.mock('../src/api', () => ({
   configured: true, onUser: vi.fn(), signInWithGoogle: vi.fn(), signOut: vi.fn(),
   getAccount: vi.fn(), saveName: vi.fn(), createInvite: vi.fn(), joinCouple: vi.fn(),
-  loadToday: vi.fn(), onNudge: vi.fn(),
+  loadToday: vi.fn(), loadGoals: vi.fn(), onNudge: vi.fn(),
 }))
 const api = vi.mocked(real)
 const user = userEvent.setup()
@@ -23,6 +23,7 @@ beforeEach(() => {
   history.replaceState(null, '', '/')
   localStorage.clear()
   api.loadToday.mockResolvedValue({ tasks: [], done: new Set(), rest: new Set() })
+  api.loadGoals.mockResolvedValue({ goals: [], counts: {}, stepsDone: new Set() })
   api.onNudge.mockReturnValue(() => {})
   account = { name: null, partner: null }
   api.onUser.mockImplementation((cb) => { setUser = cb; queueMicrotask(() => cb(null)); return () => {} })
