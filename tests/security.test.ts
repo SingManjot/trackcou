@@ -242,6 +242,50 @@ describe('saving a task', () => {
   })
 })
 
+describe('saving a goal', () => {
+  type Step = { id: string | null; title: string }
+  const save = (user: string | null, a: { id?: string; title?: string; period?: string; kind?: string; target?: number; steps?: Step[] }) =>
+    rows(user, 'select save_goal($1, $2, false, $3, $4, $5, $6) as id',
+      [a.id ?? null, a.title ?? 'Goal', a.period ?? 'monthly', a.kind ?? 'steps', a.target ?? 1, JSON.stringify(a.steps ?? [])]).then((r) => r[0]!.id as string)
+  const steps = async (goal: string) =>
+    (await db.query<{ id: string; title: string }>('select id, title from goal_steps where goal_id = $1 order by position', [goal])).rows
+
+  it('renames, reorders, adds and removes steps while keeping their ticks', async () => {
+    const goal = await save(ALEX, { steps: [{ id: null, title: 'A' }, { id: null, title: 'B' }, { id: null, title: 'C' }] })
+    const [a, b, c] = await steps(goal)
+    await rows(ALEX, `insert into goal_step_completions values ('${a!.id}', '2026-12'), ('${b!.id}', '2026-12')`)
+    await save(ALEX, { id: goal, steps: [{ id: c!.id, title: 'C' }, { id: a!.id, title: ' A2 ' }, { id: null, title: 'D' }] })
+    expect((await steps(goal)).map((s) => s.title)).toEqual(['C', 'A2', 'D'])
+    expect((await db.query('select step_id from goal_step_completions where period_key = $1', ['2026-12'])).rows).toEqual([{ step_id: a!.id }])
+  })
+  it('keeps the period and kind of an existing goal, and only counts have a target', async () => {
+    const goal = await save(ALEX, { kind: 'count', target: 8 })
+    await save(ALEX, { id: goal, kind: 'check', period: 'long', target: 9, title: 'New' })
+    expect((await db.query('select title, kind, period, target from goals where id = $1', [goal])).rows).toEqual([{ title: 'New', kind: 'count', period: 'monthly', target: 9 }])
+  })
+  it('refuses no steps, too many steps and blank ones, saving nothing', async () => {
+    await expect(save(ALEX, {})).rejects.toThrow(/bad_steps/)
+    await expect(save(ALEX, { steps: Array.from({ length: 31 }, () => ({ id: null, title: 'x' })) })).rejects.toThrow(/bad_steps/)
+    await expect(save(ALEX, { steps: [{ id: null, title: ' ' }] })).rejects.toThrow(/check constraint/)
+    expect((await db.query('select * from goals where owner_id = $1', [ALEX])).rows).toEqual([])
+  })
+  it('cannot touch a partner\'s goal or take one of their steps', async () => {
+    await expect(save(ALEX, { id: GOAL, steps: [{ id: STEP, title: 'x' }] })).rejects.toThrow(/goal_missing/)
+    await expect(save(null, {})).rejects.toThrow(/permission denied/)
+    await save(ALEX, { steps: [{ id: STEP, title: 'Mine' }] })
+    expect(await steps(GOAL)).toEqual([{ id: STEP, title: 'One' }])
+  })
+  it('counts up and down without going below zero, for the owner only', async () => {
+    const bump = (user: string | null, by: number, goal = GOAL) => rows(user, `select bump_goal($1, '2026-12', $2)`, [goal, by])
+    const now = async () => (await db.query<{ count: number }>(`select count from goal_progress where goal_id = $1 and period_key = '2026-12'`, [GOAL])).rows[0]!.count
+    await bump(MIA, -1); expect(await now()).toBe(0)
+    await bump(MIA, 1); await bump(MIA, 1); expect(await now()).toBe(2)
+    await bump(MIA, -5); expect(await now()).toBe(0)
+    for (const goal of [GOAL, SECRET_GOAL]) await expect(bump(ALEX, 1, goal)).rejects.toThrow(/row-level security/)
+    await expect(bump(null, 1)).rejects.toThrow(/permission denied/)
+  })
+})
+
 describe('live updates', () => {
   const who: Record<string, string> = { [`user:${ALEX}`]: 'Alex', [`user:${MIA}`]: 'Mia', [`user:${EVE}`]: 'Eve' }
   const nudged = async (user: string, sql: string) => {
@@ -258,6 +302,11 @@ describe('live updates', () => {
     ['deleting', `delete from tasks where id = '${SHARED}'`],
     ['making private', `update tasks set is_private = true where id = '${SHARED}'`],
     ['making shared', `update tasks set is_private = false where id = '${SECRET}'`],
+    ['counting', `select bump_goal('${GOAL}', 'all', 1)`],
+    ['ticking a step', `delete from goal_step_completions where step_id = '${STEP}'`],
+    ['renaming a step', `update goal_steps set title = 'x' where id = '${STEP}'`],
+    ['deleting a goal', `delete from goals where id = '${GOAL}'`],
+    ['making a goal private', `update goals set is_private = true where id = '${GOAL}'`],
     ['a rest day', `insert into rest_days (day) values ('2026-12-09')`],
     ['a new name', `update profiles set display_name = 'M' where id = '${MIA}'`],
     ['leaving', 'select leave_couple()'],
@@ -270,7 +319,11 @@ describe('live updates', () => {
     ['changing days of', `update task_schedules set days = '{1}' where task_id = '${SECRET}'`],
     ['deleting', `delete from tasks where id = '${SECRET}'`],
     ['adding', `insert into tasks (title, is_private, starts_on) values ('x', true, '2026-12-09')`],
-  ])('%s a private task stays with its owner', async (_, sql) => {
+    ['counting for a private goal', `select bump_goal('${SECRET_GOAL}', 'all', 1)`],
+    ['ticking a step of a private goal', `delete from goal_step_completions where step_id = '${SECRET_STEP}'`],
+    ['renaming a step of a private goal', `update goal_steps set title = 'x' where id = '${SECRET_STEP}'`],
+    ['deleting a private goal', `delete from goals where id = '${SECRET_GOAL}'`],
+  ])('%s: private items stay with their owner', async (_, sql) => {
     expect(await nudged(MIA, sql)).toEqual(['Mia'])
   })
   it('lets you listen to your own channel only, and never send', async () => {

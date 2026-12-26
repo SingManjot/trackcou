@@ -22,6 +22,7 @@ let fake: ReturnType<typeof createFakeApi>
 
 beforeEach(() => {
   localStorage.clear()
+  location.hash = ''
   fake = createFakeApi()
   box.api = fake.api as unknown as Record<string, unknown>
 })

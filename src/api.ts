@@ -1,5 +1,6 @@
 import type { RealtimeChannel } from '@supabase/supabase-js'
 import { supabase } from './supabase'
+import type { Goal, GoalsData } from './goals'
 import type { Task, TodayData } from './tasks'
 
 /** Everything the screens ask of Supabase, in one place. */
@@ -144,4 +145,59 @@ export function onNudge(userId: string, changed: () => void, connected: (live: b
     stopped = true
     if (channel) void client.removeChannel(channel)
   }
+}
+
+// ----------------------------------------------------------------- goals
+
+/** Your goals and your partner's shared ones, with progress for the given periods. */
+export async function loadGoals(periods: string[]): Promise<GoalsData> {
+  const { data, error } = await db().from('goals')
+    .select('id, owner_id, title, period, kind, target, is_private, goal_progress(period_key, count), goal_steps(id, title, position, goal_step_completions(period_key))')
+    .in('goal_progress.period_key', periods)
+    .in('goal_steps.goal_step_completions.period_key', periods)
+    .order('created_at')
+    .order('position', { referencedTable: 'goal_steps' })
+  if (error) throw error
+  const out: GoalsData = { goals: [], counts: {}, stepsDone: new Set() }
+  for (const g of data) {
+    out.goals.push({
+      id: g.id, ownerId: g.owner_id, title: g.title, period: g.period, kind: g.kind, target: g.target, isPrivate: g.is_private,
+      steps: g.goal_steps.map((s) => ({ id: s.id, title: s.title })),
+    })
+    for (const p of g.goal_progress) out.counts[`${g.id} ${p.period_key}`] = p.count
+    for (const s of g.goal_steps) for (const c of s.goal_step_completions) out.stepsDone.add(`${s.id} ${c.period_key}`)
+  }
+  return out
+}
+
+export type GoalDraft = Pick<Goal, 'title' | 'isPrivate' | 'period' | 'kind' | 'target'> & { id: string | null; steps: { id: string | null; title: string }[] }
+
+export async function saveGoal(g: GoalDraft) {
+  const { error } = await db().rpc('save_goal', {
+    p_id: g.id, p_title: g.title, p_private: g.isPrivate, p_period: g.period, p_kind: g.kind, p_target: g.target, p_steps: g.steps,
+  })
+  if (error) throw error
+}
+
+export async function removeGoal(id: string) {
+  const { error } = await db().from('goals').delete().eq('id', id)
+  if (error) throw error
+}
+
+export async function setGoalChecked(goalId: string, period: string, on: boolean) {
+  const { error } = await db().from('goal_progress').upsert({ goal_id: goalId, period_key: period, count: on ? 1 : 0 })
+  if (error) throw error
+}
+
+export async function bumpGoal(goalId: string, period: string, by: number) {
+  const { error } = await db().rpc('bump_goal', { p_id: goalId, p_key: period, p_by: by })
+  if (error) throw error
+}
+
+export async function setStepDone(stepId: string, period: string, done: boolean) {
+  const table = db().from('goal_step_completions')
+  const { error } = await (done
+    ? table.upsert({ step_id: stepId, period_key: period }, { onConflict: 'step_id,period_key', ignoreDuplicates: true })
+    : table.delete().eq('step_id', stepId).eq('period_key', period))
+  if (error) throw error
 }
