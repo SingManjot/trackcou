@@ -67,6 +67,18 @@ export async function joinCouple(code: string) {
   if (error) throw error
 }
 
+/** Stops sharing for both of you. Each keeps their own data. */
+export async function leaveCouple() {
+  const { error } = await db().rpc('leave_couple')
+  if (error) throw error
+}
+
+/** Erases the signed-in person and everything they own. */
+export async function deleteAccount() {
+  const { error } = await db().rpc('delete_account')
+  if (error) throw error
+}
+
 // ----------------------------------------------------------------- today
 
 const PAGE = 1000 // the most rows Supabase returns at once
@@ -168,12 +180,12 @@ export function onNudge(userId: string, changed: () => void, connected: (live: b
 
 // ----------------------------------------------------------------- goals
 
-/** Your goals and your partner's shared ones, with progress for the given periods. */
-export async function loadGoals(periods: string[]): Promise<GoalsData> {
-  const { data, error } = await db().from('goals')
+/** Your goals and your partner's shared ones, with progress for the given periods, or for all time. */
+export async function loadGoals(periods?: string[]): Promise<GoalsData> {
+  const all = db().from('goals')
     .select('id, owner_id, title, period, kind, target, is_private, goal_progress(period_key, count), goal_steps(id, title, position, goal_step_completions(period_key))')
-    .in('goal_progress.period_key', periods)
-    .in('goal_steps.goal_step_completions.period_key', periods)
+  const wanted = periods ? all.in('goal_progress.period_key', periods).in('goal_steps.goal_step_completions.period_key', periods) : all
+  const { data, error } = await wanted
     .order('created_at')
     .order('position', { referencedTable: 'goal_steps' })
   if (error) throw error
@@ -224,12 +236,24 @@ export async function setStepDone(stepId: string, period: string, done: boolean)
 // -------------------------------------------------------------- progress
 
 /** Your current routines with every tick and rest day so far. */
-export async function loadHistory(userId: string): Promise<TodayData> {
+export const loadHistory = (userId: string) => loadOwn(userId, true)
+
+/** All you have stored, including one-offs and deleted routines. */
+export async function loadEverything(userId: string): Promise<{ data: TodayData; goals: GoalsData }> {
+  const [data, goals] = await Promise.all([loadOwn(userId, false), loadGoals()])
+  return { data, goals }
+}
+
+async function loadOwn(userId: string, onlyRoutines: boolean): Promise<TodayData> {
   const [tasks, ticks, rests] = await Promise.all([
-    allRows<TaskRow>((a, b) => db().from('tasks').select(TASK)
-      .eq('owner_id', userId).eq('is_once', false).is('ends_on', null).order('created_at').order('id').range(a, b)),
-    allRows<{ task_id: string; done_on: string }>((a, b) => db().from('completions').select('task_id, done_on, tasks!inner(id)')
-      .eq('tasks.owner_id', userId).eq('tasks.is_once', false).is('tasks.ends_on', null).order('done_on').order('task_id').range(a, b)),
+    allRows<TaskRow>((a, b) => {
+      const all = db().from('tasks').select(TASK).eq('owner_id', userId)
+      return (onlyRoutines ? all.eq('is_once', false).is('ends_on', null) : all).order('created_at').order('id').range(a, b)
+    }),
+    allRows<{ task_id: string; done_on: string }>((a, b) => {
+      const all = db().from('completions').select('task_id, done_on, tasks!inner(id)').eq('tasks.owner_id', userId)
+      return (onlyRoutines ? all.eq('tasks.is_once', false).is('tasks.ends_on', null) : all).order('done_on').order('task_id').range(a, b)
+    }),
     allRows<{ day: string }>((a, b) => db().from('rest_days').select('day').eq('user_id', userId).order('day').range(a, b)),
   ])
   return {

@@ -186,6 +186,32 @@ describe('linking a couple', () => {
   })
 })
 
+describe('deleting an account', () => {
+  it('erases only the caller, unlinks and tells the partner, and leaves them their data', async () => {
+    await rows(ALEX, `insert into tasks (title, starts_on) values ('Mine', '2026-12-01')`)
+    await db.exec('delete from realtime.messages')
+    await rows(MIA, 'select delete_account()')
+    expect((await db.query<{ id: string }>('select id from auth.users order by id')).rows.map((r) => r.id)).toEqual([ALEX, EVE])
+    for (const t of DATA.filter((t) => t !== 'tasks')) expect((await db.query(`select * from ${t}`)).rows).toEqual([])
+    expect((await db.query('select title from tasks')).rows).toEqual([{ title: 'Mine' }])
+    expect([await count(ALEX, 'profiles'), await count(ALEX, 'couple_members')]).toEqual([1, 1])
+    expect((await db.query(`select * from realtime.messages where topic = 'user:${ALEX}'`)).rows.length).toBeGreaterThan(0)
+    await rows(EVE, 'select join_couple($1)', [await invite(ALEX)]) // the one left behind can link up again
+  })
+  it('clears the couple when the last one goes, and refuses signed-out visitors', async () => {
+    await rows(MIA, 'select delete_account()')
+    await rows(ALEX, 'select delete_account()')
+    expect((await db.query('select * from couples')).rows).toEqual([])
+    await expect(rows(null, 'select delete_account()')).rejects.toThrow(/permission denied/)
+  })
+  it('leaves a still-open session unable to do anything', async () => {
+    await rows(MIA, 'select delete_account()')
+    await expect(rows(MIA, `insert into tasks (title, starts_on) values ('x', '2026-12-01')`)).rejects.toThrow(/foreign key/)
+    await expect(rows(MIA, 'select create_invite()')).rejects.toThrow(/foreign key/)
+    expect(await count(MIA, 'profiles')).toBe(0)
+  })
+})
+
 describe('sign-up and data checks', () => {
   it('creates a profile even with a missing, blank or very long name', async () => {
     const names = [null, {}, { display_name: '  ' }, { display_name: 'x'.repeat(99) }]

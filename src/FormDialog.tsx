@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
-/** The pop-up used to add or edit something. Deleting takes a second tap. */
-export function FormDialog({ title, problem, busy, submit, close, remove, children }: {
+/** The pop-up used to add, edit or confirm something. action replaces the Save label. Deleting takes a second tap. */
+export function FormDialog({ title, action, problem, busy, submit, close, remove, children }: {
   title: string
+  action?: string
   problem: string | null
   busy: boolean
   submit: () => void
@@ -22,7 +23,7 @@ export function FormDialog({ title, problem, busy, submit, close, remove, childr
         <h2 id="form-title">{title}</h2>
         {children}
         {problem && <p className="error" role="alert">{problem}</p>}
-        <button className="main" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
+        <button className="main" disabled={busy}>{busy ? (action ? 'One moment…' : 'Saving…') : action ?? 'Save'}</button>
         <div className="row">
           <button type="button" className="quiet" onClick={close}>Cancel</button>
           {remove && (

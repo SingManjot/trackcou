@@ -67,7 +67,7 @@ function SignedIn({ userId, suggestedName }: { userId: string; suggestedName: st
   }
 
   if (account?.name && (account.partner || skipped))
-    return <Home userId={userId} account={account} today={today} goals={goals} linkUp={() => setSkipped(false)} signOut={signOut} />
+    return <Home userId={userId} account={account} today={today} goals={goals} refresh={refresh} linkUp={() => setSkipped(false)} unlinked={skip} signOut={signOut} />
   return (
     <Poster>
       {account ? (

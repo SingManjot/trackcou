@@ -97,7 +97,7 @@ legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
 .seg.week span { font-size: 13px; }
 label.check { display: flex; align-items: center; gap: 12px; font-weight: 500; }
 label.check input { flex: none; width: 22px; min-height: 22px; accent-color: var(--blue-mark); }
-.danger { color: var(--bad); }
+button.quiet.danger { color: var(--bad); }
 
 nav { position: fixed; inset: auto 0 0; z-index: 5; display: flex; justify-content: center; gap: 6px; padding: 8px 12px max(8px, env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--line); }
 nav a { flex: 1; max-width: 180px; padding: 11px 0; border-radius: 12px; font-size: clamp(13px, 3.9vw, 15px); line-height: 22px; font-weight: 600; text-align: center; text-decoration: none; color: var(--soft); }
@@ -199,3 +199,10 @@ details .two { margin-top: 12px; gap: 28px 40px; }
 details .bar { margin-top: 6px; }
 table { width: 100%; margin-top: 28px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 th, td { padding: 9px 0; border-bottom: 1px solid var(--line); text-align: left; }
+
+a.quiet { flex: none; display: grid; place-items: center; min-height: 44px; padding: 0 8px; border-radius: 12px; font-weight: 600; text-decoration: none; color: var(--soft); }
+a.quiet[aria-current] { color: var(--ink); }
+.settings > :is(form, section) { max-width: 460px; }
+.settings section > button { justify-self: start; }
+.settings section > .danger { margin-left: -8px; }
+.save { display: flex; align-items: center; gap: 14px; }
