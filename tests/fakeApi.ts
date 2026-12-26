@@ -9,12 +9,15 @@ export const MIA = 'mia'
 export function createFakeApi() {
   let next = 0
   let nudge = () => {}
+  let signal: (user: real.User | null) => void = () => {}
   let connected: (live: boolean) => void = () => {}
   const store: TodayData = { tasks: [], done: new Set(), rest: new Set() }
   const goals: GoalsData = { goals: [], counts: {}, stepsDone: new Set() }
   const state = {
     store,
     goals,
+    deleted: false,
+    signedOut: false,
     couple: { id: 'c', reward: 'Date night' },
     account: { name: 'Alex', partner: { id: MIA, name: 'Mia' } } as real.Account,
     /** What the next write should fail with. */
@@ -45,11 +48,14 @@ export function createFakeApi() {
   const put = (set: Set<string>, key: string, on: boolean) => (on ? set.add(key) : set.delete(key))
   const api: typeof real = {
     configured: true,
-    onUser: (cb) => { queueMicrotask(() => cb({ id: ME, suggestedName: 'Alex' })); return () => {} },
-    signInWithGoogle: async () => {}, signOut: async () => {}, saveName: async () => {},
+    onUser: (cb) => { signal = cb; queueMicrotask(() => cb({ id: ME, suggestedName: 'Alex' })); return () => {} },
+    signInWithGoogle: async () => {}, signOut: async () => { state.signedOut = true; signal(null) }, saveName: (_id, name) => write(() => { state.account = { ...state.account, name } }),
     createInvite: async () => 'ABCD12345678', joinCouple: async () => {},
     getAccount: async () => state.account,
     loadToday: async () => ({ tasks: [...store.tasks], done: new Set(store.done), rest: new Set(store.rest) }),
+    leaveCouple: () => write(() => { state.account = { ...state.account, partner: null } }),
+    deleteAccount: () => write(() => { state.deleted = true }),
+    loadEverything: async () => ({ data: { ...store }, goals: { ...goals } }),
     allRows: async () => [],
     getCouple: async () => ({ ...state.couple }),
     saveReward: (_id, reward) => write(() => { state.couple.reward = reward }),

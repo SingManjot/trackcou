@@ -8,7 +8,7 @@ import { App } from '../src/App'
 vi.mock('../src/api', () => ({
   configured: true, onUser: vi.fn(), signInWithGoogle: vi.fn(), signOut: vi.fn(),
   getAccount: vi.fn(), saveName: vi.fn(), createInvite: vi.fn(), joinCouple: vi.fn(),
-  loadToday: vi.fn(), loadGoals: vi.fn(), onNudge: vi.fn(),
+  loadToday: vi.fn(), loadGoals: vi.fn(), loadHistory: vi.fn(), getCouple: vi.fn(), onNudge: vi.fn(),
 }))
 const api = vi.mocked(real)
 const user = userEvent.setup()
@@ -23,6 +23,8 @@ beforeEach(() => {
   history.replaceState(null, '', '/')
   localStorage.clear()
   api.loadToday.mockResolvedValue({ tasks: [], done: new Set(), rest: new Set() })
+  api.loadHistory.mockResolvedValue({ tasks: [], done: new Set(), rest: new Set() })
+  api.getCouple.mockResolvedValue({ id: 'c', reward: 'Date night' })
   api.loadGoals.mockResolvedValue({ goals: [], counts: {}, stepsDone: new Set() })
   api.onNudge.mockReturnValue(() => {})
   account = { name: null, partner: null }
@@ -108,6 +110,7 @@ it('offers a retry when the account cannot load, and logs out', async () => {
   api.getAccount.mockRejectedValueOnce(new Error('down'))
   await signedIn({ name: 'Alex', partner: { id: 'mia', name: 'Mia' } })
   await user.click(await screen.findByRole('button', { name: 'Try again' }))
+  await user.click(await screen.findByRole('link', { name: 'Settings' }))
   await user.click(await screen.findByRole('button', { name: 'Log out' }))
   await waitFor(() => expect(screen.getByRole('button', { name: 'Continue with Google' })).toBeTruthy())
 })
