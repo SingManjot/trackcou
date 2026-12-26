@@ -1,5 +1,6 @@
 import { useCallback, useState, useSyncExternalStore } from 'react'
 import type { Account } from './api'
+import { Dashboard } from './Dashboard'
 import { Goals } from './GoalsScreen'
 import { Progress } from './ProgressScreen'
 import { Today } from './Today'
@@ -10,7 +11,7 @@ import type { useToday } from './useToday'
 /** What every screen is told: the date, and whose things to show. */
 export type ScreenProps = { now: string; person: string; mine: boolean; partnerName: string | null }
 
-const TABS = [['today', 'Today'], ['goals', 'Goals'], ['progress', 'Progress']] as const
+const TABS = [['today', 'Today'], ['goals', 'Goals'], ['progress', 'Progress'], ['dashboard', 'Dashboard']] as const
 const watchAddress = (cb: () => void) => {
   addEventListener('hashchange', cb)
   return () => removeEventListener('hashchange', cb)
@@ -33,7 +34,7 @@ export function Home({ userId, account, today, goals, linkUp, signOut }: {
   const now = useCurrentDay(useCallback(() => { void reloadToday(); void reloadGoals() }, [reloadToday, reloadGoals]))
 
   const { partner } = account
-  const own = tab === 'progress' // only ever about you
+  const own = tab === 'progress' || tab === 'dashboard' // about you, or both of you at once
   const mine = own || viewing === 'me' || !partner
   const partnerName = partner ? partner.name ?? 'Your partner' : null
   const screen: ScreenProps = { now, mine, partnerName, person: mine ? userId : partner.id }
@@ -52,6 +53,9 @@ export function Home({ userId, account, today, goals, linkUp, signOut }: {
         <button className="quiet" onClick={signOut}>Log out</button>
       </header>
       {tab === 'progress' ? <Progress userId={userId} now={now} changed={today.data} />
+        : tab === 'dashboard' ? (partner
+          ? <Dashboard userId={userId} partnerId={partner.id} names={[account.name ?? 'You', partnerName!]} now={now} goals={goals.data} changed={today.data} />
+          : <main className="wide"><h1>Better together</h1><p className="soft">Link up and your week becomes a tug of war.</p><button className="main start" onClick={linkUp}>Link up with your partner</button></main>)
         : tab === 'goals' ? <Goals {...screen} state={goals} />
         : <Today {...screen} userId={userId} partnerId={partner?.id ?? null} state={today} linkUp={linkUp} seePartner={() => setViewing('partner')} />}
     </div>
